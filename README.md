@@ -3,13 +3,13 @@
 Cross platform GUI PAL VHS RF decoder. Built using AI tools.<br>
 Capture RF, decode and record VHS tapes in real time.
 
-<!-- <p align="left">
-  <a href="https://github.com/sdosenn/OxideRF/releases/latest">
+<p align="left">
+  <a href="https://github.com/sdosenn/OxideRF/releases/tag/0.3.3-beta">
     <img src="https://img.shields.io/badge/Download_latest_release-0.3.3--beta-2ea44f?style=for-the-badge&logo=github" alt="Download Oxide RF 0.3.3-beta">
   </a>
-</p>-->
+</p>
 
-<!-- Screenshot of the main window -->
+<img width="1846" height="1247" alt="OxideRFdemo" src="https://github.com/user-attachments/assets/f2cd4531-b556-4c5e-9cc4-5474af25df1d" />
 
 ## Realtime RF capture and decoding chain
 
