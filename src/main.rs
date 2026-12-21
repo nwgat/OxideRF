@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use eframe::egui;
 use std::{
     io::{BufRead, BufReader, Write},
