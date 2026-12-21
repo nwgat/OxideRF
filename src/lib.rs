@@ -280,6 +280,27 @@ pub fn devices() -> Vec<String> {
     result
 }
 
+fn platforms() -> Vec<Platform> {
+    ocl::core::get_platform_ids()
+        .unwrap_or_default()
+        .into_iter()
+        .map(Platform::new)
+        .collect()
+}
+
+// Avoid requiring Arch's new GLIBC_2.43 float-math symbol versions on Zorin 18.
+// The double precision equivalents have been available since GLIBC_2.2.5.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[no_mangle]
+pub extern "C" fn __wrap_atan2f(y: f32, x: f32) -> f32 {
+    (y as f64).atan2(x as f64) as f32
+}
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[no_mangle]
+pub extern "C" fn __wrap_acosf(x: f32) -> f32 {
+    (x as f64).acos() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::format_device_name;
@@ -323,25 +344,4 @@ mod tests {
             "AMD Radeon 890M"
         );
     }
-}
-
-fn platforms() -> Vec<Platform> {
-    ocl::core::get_platform_ids()
-        .unwrap_or_default()
-        .into_iter()
-        .map(Platform::new)
-        .collect()
-}
-
-// Avoid requiring Arch's new GLIBC_2.43 float-math symbol versions on Zorin 18.
-// The double precision equivalents have been available since GLIBC_2.2.5.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-#[no_mangle]
-pub extern "C" fn __wrap_atan2f(y: f32, x: f32) -> f32 {
-    (y as f64).atan2(x as f64) as f32
-}
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-#[no_mangle]
-pub extern "C" fn __wrap_acosf(x: f32) -> f32 {
-    (x as f64).acos() as f32
 }
