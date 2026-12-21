@@ -1,0 +1,21 @@
+#version 460
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer HistBuf { uint histogram[]; };
+layout(std430, binding = 1) writeonly buffer SliceBuf { float slice_out[]; };
+
+layout(push_constant) uniform Push {
+    uint samples;
+} pc;
+
+void main() {
+    uint target = max(pc.samples * 3u / 100u, 1u);
+    uint count = 0u;
+    for (uint bin = 0u; bin < 128u; ++bin) {
+        count += histogram[bin];
+        if (count >= target) {
+            slice_out[0] = clamp(3200000.0 + (float(bin) + 0.5) * 16000.0 + 150000.0, 3650000.0, 4400000.0);
+            return;
+        }
+    }
+}

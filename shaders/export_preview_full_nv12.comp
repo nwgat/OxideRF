@@ -1,0 +1,90 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+const int EW = 1135;
+const int EH = 313;
+const int PLANE = EW * EH;
+const int FULL_H = 314;
+
+layout(std430, binding = 0) readonly buffer InputBuf { uint16_t input_data[]; };
+layout(std430, binding = 1) readonly buffer ComponentBuf { float c[]; };
+layout(std430, binding = 2) writeonly buffer OutputBuf { uint8_t output_data[]; };
+
+layout(push_constant) uniform Push {
+    int width;
+    int mode;
+} pc;
+
+uint8_t to_u8_sat_rte(float v) {
+    return uint8_t(uint(clamp(roundEven(v), 0.0, 255.0)));
+}
+
+float full_sample(int plane, int row, float x) {
+    x = clamp(x, 0.0, float(EW - 1));
+    int a = int(x), b = min(a + 1, EW - 1);
+    int at = plane * PLANE + row * EW;
+    return mix(float(uint(input_data[at + a])), float(uint(input_data[at + b])), x - float(a));
+}
+
+float full_luma(int row, float x, int mode) {
+    if (row >= EH) return 14745.6;
+    float luma = full_sample(0, row, x);
+    return mode == 2 ? luma + full_sample(1, row, x) - 32767.0 : luma;
+}
+
+float ecomponent(int plane, float x, float y, int start_x, int end_x) {
+    x = clamp(x, float(start_x), float(end_x - 1));
+    y = clamp(y, 22.0, 309.0);
+    int a = int(x), b = int(y);
+    int r = min(a + 1, end_x - 1), d = min(b + 1, 309);
+    float tx = x - float(a), ty = y - float(b);
+    int off = plane * PLANE;
+    return mix(mix(c[off + b * EW + a], c[off + b * EW + r], tx),
+               mix(c[off + d * EW + a], c[off + d * EW + r], tx), ty);
+}
+
+float ecomponent_whole(int plane, float x, float y) {
+    x = clamp(x, 0.0, float(EW - 1));
+    y = clamp(y, 0.0, float(EH - 1));
+    int a = int(x), b = int(y);
+    int r = min(a + 1, EW - 1), d = min(b + 1, EH - 1);
+    float tx = x - float(a), ty = y - float(b);
+    int off = plane * PLANE;
+    return mix(mix(c[off + b * EW + a], c[off + b * EW + r], tx),
+               mix(c[off + d * EW + a], c[off + d * EW + r], tx), ty);
+}
+
+float full_chroma(int plane, int row, float x, int mode) {
+    if (mode == 2 || row >= EH) return 0.0;
+    if (mode == 1) return ecomponent_whole(plane, x, float(row));
+    if (row < 22 || row >= 310 || x < 185.0 || x > 1106.0) return 0.0;
+    return ecomponent(plane, x, float(row), 185, 1107);
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x >= pc.width || y >= FULL_H) return;
+
+    float sx = (float(x) + 0.5) * float(EW) / float(pc.width) - 0.5;
+    output_data[y * pc.width + x] = to_u8_sat_rte(
+        clamp(16.0 + (full_luma(y, sx, pc.mode) - 14745.6) * 219.0 / 44672.0, 1.0, 254.75));
+    if ((x & 1) == 0 && (y & 1) == 0) {
+        float u = 0.0, v = 0.0;
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                float px = (float(x + dx) + 0.5) * float(EW) / float(pc.width) - 0.5;
+                u += full_chroma(1, y + dy, px, pc.mode);
+                v += full_chroma(2, y + dy, px, pc.mode);
+            }
+        }
+        int at = pc.width * FULL_H + (y / 2) * pc.width + x;
+        output_data[at] = to_u8_sat_rte(clamp(128.0 + u * 0.25 * 112.0 / (0.886 * 0.492111041 * 44672.0), 1.0, 254.75));
+        output_data[at + 1] = to_u8_sat_rte(clamp(128.0 + v * 0.25 * 112.0 / (0.701 * 0.877283220 * 44672.0), 1.0, 254.75));
+    }
+}

@@ -1,0 +1,52 @@
+#version 460
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#if defined(FMT_U8)
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_8bit_storage : require
+#define SAMPLE_T uint8_t
+#define OFFSET 128.0
+#define SCALE (1.0 / 128.0)
+#elif defined(FMT_U16)
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#define SAMPLE_T uint16_t
+#define OFFSET 32768.0
+#define SCALE (1.0 / 32768.0)
+#else
+#define SAMPLE_T float
+#define OFFSET 0.0
+#define SCALE 1.0
+#endif
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint RF_N = 32768u;
+const uint RF_EDGE = 2048u;
+const uint RF_HOP = RF_N - 2u * RF_EDGE;
+
+layout(std430, binding = 0) readonly buffer RawBuf { SAMPLE_T raw[]; };
+layout(std430, binding = 1) writeonly buffer MeansBuf { float means[]; };
+
+// Enough slots for up to 16 subgroups (subgroupSize >= 16; Wave32=8, Wave64=4).
+shared float subgroup_sums[16];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint b = gl_WorkGroupID.x;
+    float sum = 0.0;
+    for (uint i = lid; i < RF_N; i += 256u) {
+        sum += (float(raw[b * RF_HOP + i]) - OFFSET) * SCALE;
+    }
+    float sg_sum = subgroupAdd(sum);
+    if (subgroupElect()) {
+        subgroup_sums[gl_SubgroupID] = sg_sum;
+    }
+    barrier();
+    if (lid == 0u) {
+        float total = 0.0;
+        for (uint s = 0u; s < gl_NumSubgroups; ++s) {
+            total += subgroup_sums[s];
+        }
+        means[b] = total / float(RF_N);
+    }
+}

@@ -1,0 +1,42 @@
+#version 460
+// Fuse the remaining stages of 1K..64K transforms (N = 32768 => local_size_x = 32).
+// Each workgroup owns one residue modulo 512.
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) buffer DataBuf { vec2 data[]; };
+layout(std430, binding = 1) readonly buffer TwiddleBuf { vec2 twiddle[]; };
+
+layout(push_constant) uniform Push {
+    uint n;
+    int inverse;
+} pc;
+
+shared vec2 tile[128];
+
+void main() {
+    uint batch = gl_GlobalInvocationID.y * pc.n;
+    uint count = pc.n / 512u;
+    uint lid = gl_LocalInvocationID.x;
+    uint residue = gl_WorkGroupID.x;
+
+    tile[lid] = data[batch + residue + lid * 512u];
+    tile[lid + count / 2u] = data[batch + residue + (lid + count / 2u) * 512u];
+    barrier();
+
+    for (uint width = 2u; width <= count; width <<= 1u) {
+        uint h = width / 2u;
+        uint j = lid % h;
+        uint a = (lid / h) * width + j;
+        vec2 w = twiddle[(j * 512u + residue) * (pc.n / (width * 512u))];
+        if (pc.inverse != 0) w.y = -w.y;
+        vec2 u = tile[a];
+        vec2 v = tile[a + h];
+        vec2 t = vec2(w.x * v.x - w.y * v.y, w.x * v.y + w.y * v.x);
+        tile[a] = u + t;
+        tile[a + h] = u - t;
+        barrier();
+    }
+
+    data[batch + residue + lid * 512u] = tile[lid];
+    data[batch + residue + (lid + count / 2u) * 512u] = tile[lid + count / 2u];
+}

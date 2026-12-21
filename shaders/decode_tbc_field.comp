@@ -1,0 +1,67 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint TBC_WIDTH = 1135u;
+const uint TBC_HEIGHT = 313u;
+const uint PLANE = TBC_WIDTH * TBC_HEIGHT;
+
+layout(std430, binding = 0) readonly buffer RingBuf { vec4 ring[]; };
+layout(std430, binding = 1) readonly buffer OriginsBuf { uint origins[]; };
+layout(std430, binding = 2) readonly buffer LinesBuf { vec4 lines[]; };
+layout(std430, binding = 3) readonly buffer BurstBuf { vec4 burst[]; };
+layout(std430, binding = 4) writeonly buffer OutputBuf { uint16_t output_data[]; };
+layout(std430, binding = 5) readonly buffer StateBuf { int state[]; };
+layout(std430, binding = 6) readonly buffer GainBuf { float gain[]; };
+layout(std430, binding = 7) readonly buffer SincBuf { float sinc_lut[]; };
+
+layout(push_constant) uniform Push {
+    uint mask;
+    float blank;
+} pc;
+
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+uint16_t to_u16_sat(float v) {
+    return uint16_t(uint(clamp(round(v), 0.0, 65535.0)));
+}
+
+vec4 sample_video(uint origin, float offset) {
+    int i = int(floor(offset));
+    float t = offset - floor(offset);
+    vec4 a = ring[(origin + uint(i - 1)) & pc.mask];
+    vec4 b = ring[(origin + uint(i)) & pc.mask];
+    vec4 c = ring[(origin + uint(i + 1)) & pc.mask];
+    vec4 d = ring[(origin + uint(i + 2)) & pc.mask];
+    vec4 value = b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)));
+    uint phase = uint(t * 65536.0 + 0.5);
+    float luma = 0.0;
+    for (int tap = 0; tap < 16; ++tap) {
+        luma += ring[(origin + uint(i + tap - 7)) & pc.mask].x * sinc_lut[phase * 16u + uint(tap)];
+    }
+    value.x = luma;
+    return value;
+}
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= PLANE) return;
+    uint row = id / TBC_WIDTH;
+    uint x = id % TBC_WIDTH;
+    vec4 sample_val = sample_video(origins[row], lines[row].x + float(x) * lines[row].y);
+    float code = 16384.0 + (sample_val.x - pc.blank) * (376.32 / 7000.0);
+    vec2 under = sample_video(origins[row], lines[row].x + (float(x) - 2.0) * lines[row].y).zw;
+    vec2 baseband = cmul(vec2(under.x, -under.y), burst[row].xy);
+    if (state[0] != 0) {
+        baseband = (row & 1u) != 0u ? vec2(baseband.y, -baseband.x) : vec2(-baseband.y, baseband.x);
+    }
+    float carrier = (x & 3u) == 0u ? baseband.x :
+                    (x & 3u) == 1u ? -baseband.y :
+                    (x & 3u) == 2u ? -baseband.x : baseband.y;
+    output_data[id] = to_u16_sat(code);
+    output_data[PLANE + id] = to_u16_sat(32767.0 + carrier * gain[row]);
+}

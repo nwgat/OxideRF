@@ -1,0 +1,69 @@
+#version 460
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer SmoothedBuf { float smoothed[]; };
+layout(std430, binding = 1) writeonly buffer LevelBuf { float level[]; };
+
+layout(push_constant) uniform Push {
+    uint count;
+} pc;
+
+shared uint hist[256];
+shared uint total;
+shared uint chosen;
+shared uint remaining;
+
+bool is_pos_finite(float v) {
+    return !isnan(v) && !isinf(v) && v > 0.0;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint m = (pc.count + 31u) / 32u;
+    if (lid == 0u) total = 0u;
+    barrier();
+    uint mine = 0u;
+    for (uint j = lid; j < m; j += 256u) {
+        if (is_pos_finite(smoothed[j * 32u])) ++mine;
+    }
+    atomicAdd(total, mine);
+    barrier();
+    uint n = total;
+    if (n < 32u) {
+        if (lid == 0u) level[1] = float(n);
+        return;
+    }
+    uint prefix = 0u;
+    uint k = n / 2u;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        uint high = shift == 24 ? 0u : (0xffffffffu << (shift + 8));
+        hist[lid] = 0u;
+        barrier();
+        for (uint j = lid; j < m; j += 256u) {
+            float v = smoothed[j * 32u];
+            uint bits = floatBitsToUint(v);
+            if (is_pos_finite(v) && (bits & high) == (prefix & high)) {
+                atomicAdd(hist[(bits >> shift) & 255u], 1u);
+            }
+        }
+        barrier();
+        if (lid == 0u) {
+            uint below = 0u;
+            uint bucket = 0u;
+            while (below + hist[bucket] <= k) {
+                below += hist[bucket];
+                ++bucket;
+            }
+            chosen = prefix | (bucket << shift);
+            remaining = k - below;
+        }
+        barrier();
+        prefix = chosen;
+        k = remaining;
+        barrier();
+    }
+    if (lid == 0u) {
+        level[0] = uintBitsToFloat(prefix);
+        level[1] = float(n);
+    }
+}

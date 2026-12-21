@@ -1,0 +1,40 @@
+#version 460
+// Match `#pragma OPENCL FP_CONTRACT OFF` via `precise` (SPIR-V NoContraction).
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint SMOOTH_CHUNK = 256u;
+const uint SMOOTH_WARMUP = 512u;
+
+layout(std430, binding = 0) readonly buffer EnvBuf { float envelope[]; };
+layout(std430, binding = 1) writeonly buffer OutBuf { float out_data[]; };
+
+layout(push_constant) uniform Push {
+    uint mask;
+    uint origin;
+    uint count;
+    float b;
+    float a;
+} pc;
+
+float clean_envelope(float v) {
+    return (!isnan(v) && !isinf(v)) ? max(v, 0.0) : 0.0;
+}
+
+void main() {
+    uint begin = gl_GlobalInvocationID.x * SMOOTH_CHUNK;
+    if (begin >= pc.count) return;
+    uint end = min(begin + SMOOTH_CHUNK, pc.count);
+    uint from = begin > SMOOTH_WARMUP ? begin - SMOOTH_WARMUP : 0u;
+    float prev_in = clean_envelope(envelope[(pc.origin + from) & pc.mask]);
+    float prev_out = prev_in;
+    for (uint k = from; k < end; ++k) {
+        float cur = clean_envelope(envelope[(pc.origin + k) & pc.mask]);
+        precise float sum_in = cur + prev_in;
+        precise float term_b = pc.b * sum_in;
+        precise float term_a = pc.a * prev_out;
+        precise float value = term_b - term_a;
+        prev_in = cur;
+        prev_out = value;
+        if (k >= begin) out_data[k] = value;
+    }
+}

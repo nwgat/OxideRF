@@ -1,0 +1,41 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer RingBuf { vec4 ring[]; };
+layout(std430, binding = 1) readonly buffer OriginsBuf { uint origins[]; };
+layout(std430, binding = 2) readonly buffer LinesBuf { vec4 lines[]; };
+layout(std430, binding = 3) writeonly buffer OutputBuf { uint16_t output_data[]; };
+layout(std430, binding = 4) readonly buffer SincBuf { float sinc_lut[]; };
+
+layout(push_constant) uniform Push {
+    uint mask;
+    uint lines_count;
+    float blank;
+} pc;
+
+uint16_t to_u16_sat(float v) {
+    return uint16_t(uint(clamp(round(v), 0.0, 65535.0)));
+}
+
+float sample_luma(uint origin, float offset) {
+    int i = int(floor(offset));
+    float t = offset - floor(offset);
+    uint phase = uint(t * 65536.0 + 0.5);
+    float luma = 0.0;
+    for (int tap = 0; tap < 16; ++tap) {
+        luma += ring[(origin + uint(i + tap - 7)) & pc.mask].x * sinc_lut[phase * 16u + uint(tap)];
+    }
+    return luma;
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= 1135u || y >= pc.lines_count) return;
+    uint row = y + 6u;
+    float hz = sample_luma(origins[row], lines[row].x + float(x) * lines[row].y);
+    output_data[y * 1135u + x] = to_u16_sat(16384.0 + (hz - pc.blank) * (376.32 / 7000.0));
+}

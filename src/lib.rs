@@ -10,6 +10,9 @@ pub mod preview;
 pub mod vbi;
 use ocl::{flags, Buffer, Device, Kernel, Platform, ProQue};
 mod gpu;
+mod gpu_backend;
+#[cfg(feature = "vulkan")]
+pub mod gpu_vulkan;
 pub mod native;
 mod resample;
 use std::{

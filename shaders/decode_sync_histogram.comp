@@ -1,0 +1,31 @@
+#version 460
+#extension GL_ARB_gpu_shader_int64 : require
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer RingBuf { vec4 ring[]; };
+layout(std430, binding = 1) buffer HistBuf { uint histogram[]; };
+
+layout(push_constant) uniform Push {
+    uint64_t start;
+    uint mask;
+    uint count;
+} pc;
+
+shared uint bins[128];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    if (lid < 128u) bins[lid] = 0u;
+    barrier();
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid < pc.count) {
+        float value = ring[uint(pc.start + uint64_t(gid)) & pc.mask].y;
+        uint bin = uint(clamp(floor((value - 3200000.0) / 16000.0), 0.0, 127.0));
+        atomicAdd(bins[bin], 1u);
+    }
+    barrier();
+    if (lid < 128u && bins[lid] != 0u) {
+        atomicAdd(histogram[lid], bins[lid]);
+    }
+}

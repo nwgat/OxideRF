@@ -2721,6 +2721,8 @@ fn main() -> eframe::Result {
     if args.first().is_some_and(|s| s == "--diagnose") {
         println!("Oxide RF · Native Rust · no Python");
         println!("OpenCL GPU devices: {:?}", vhs_opencl::devices());
+        #[cfg(feature = "vulkan")]
+        println!("Vulkan GPU devices: {:?}", vhs_opencl::gpu_vulkan::devices());
         for device in vhs_opencl::cxadc::devices() {
             println!("cxadc {}: {}", device.path.display(), device.summary());
         }

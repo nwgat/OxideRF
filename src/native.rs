@@ -1232,7 +1232,7 @@ impl Output {
         bounds: (u64, u64),
         fs: f64,
         source_offset: u64,
-        mut gpu: Option<&mut crate::gpu::Pipeline>,
+        mut gpu: Option<&mut crate::gpu_backend::GpuPipeline>,
     ) -> Result<(), String> {
         let (start, end) = bounds;
         let line = 64e-6 * fs;
@@ -1984,8 +1984,16 @@ pub fn decode(args: &[String]) -> Result<(), String> {
         return Err("Preview-only requires --preview-port or --preview".into());
     }
     let backend = get("--backend", "opencl");
-    if !["cpu", "opencl"].contains(&backend.as_str()) {
-        return Err("Backend must be cpu or opencl".into());
+    if !["cpu", "opencl", "vulkan"].contains(&backend.as_str()) {
+        return Err("Backend must be cpu, opencl or vulkan".into());
+    }
+    let use_vulkan = backend == "vulkan";
+    #[cfg(not(feature = "vulkan"))]
+    if use_vulkan {
+        return Err(
+            "Vulkan backend is not compiled in; rebuild with `cargo build --release --features vulkan`"
+                .into(),
+        );
     }
     let input_mode = get("--input-mode", "auto");
     let network = input_mode == "tcp"
@@ -2016,7 +2024,7 @@ pub fn decode(args: &[String]) -> Result<(), String> {
         }
         println!("LIVE_DEVICE {} · {}", input.display(), info.summary());
     }
-    let gpu = backend == "opencl";
+    let gpu = backend == "opencl" || use_vulkan;
     std::env::set_var("VHS_GPU_DEVICE", get("--device", "0"));
     install_stop_handler()?;
     let mut vbi = match get("--vbi-bind", "").as_str() {
@@ -2053,14 +2061,24 @@ pub fn decode(args: &[String]) -> Result<(), String> {
     };
     let started = std::time::Instant::now();
     let fft = Fft::new();
-    let mut pipeline = if gpu {
-        Some(if monitor && !colour_preview && !full_raster {
-            crate::gpu::Pipeline::new_monitor(fs)?
-        } else if monitor {
-            crate::gpu::Pipeline::new_colour_monitor(fs)?
-        } else {
-            crate::gpu::Pipeline::new(fs)?
-        })
+    let colour_flag = colour_preview || full_raster;
+    let mut pipeline = if use_vulkan {
+        #[cfg(feature = "vulkan")]
+        {
+            Some(crate::gpu_backend::GpuPipeline::new_vulkan(
+                fs,
+                monitor,
+                colour_flag,
+            )?)
+        }
+        #[cfg(not(feature = "vulkan"))]
+        unreachable!()
+    } else if gpu {
+        Some(crate::gpu_backend::GpuPipeline::new_opencl(
+            fs,
+            monitor,
+            colour_flag,
+        )?)
     } else {
         None
     };
@@ -2118,7 +2136,7 @@ pub fn decode(args: &[String]) -> Result<(), String> {
             &base,
             &get("--mkv-profile", "archive"),
             &get("--mkv-encoder", "auto"),
-            gpu,
+            gpu && !use_vulkan,
             get("--device", "0")
                 .parse()
                 .map_err(|_| "Invalid OpenCL device index")?,
