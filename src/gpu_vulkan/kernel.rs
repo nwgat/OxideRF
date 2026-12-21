@@ -24,11 +24,12 @@ impl ComputeKernel {
         push_size: u32,
     ) -> Result<Self, String> {
         // Ensure SPIR-V word alignment even if include_bytes! lands on an odd address.
-        if spv_bytes.len() % 4 != 0 {
+        let chunks = spv_bytes.chunks_exact(4);
+        if !chunks.remainder().is_empty() {
             return Err("Invalid SPIR-V byte length".into());
         }
-        let mut words = Vec::with_capacity(spv_bytes.len() / 4);
-        for chunk in spv_bytes.chunks_exact(4) {
+        let mut words = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
             words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
         }
 

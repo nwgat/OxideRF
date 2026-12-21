@@ -34,19 +34,14 @@ pub fn devices() -> Vec<String> {
 pub(crate) struct VulkanContext {
     pub _entry: Entry,
     pub instance: Instance,
-    pub physical_device: vk::PhysicalDevice,
     pub device: Device,
     pub queue: vk::Queue,
-    pub queue_family: u32,
     pub command_pool: vk::CommandPool,
     pub descriptor_pool: vk::DescriptorPool,
     pub mem_props: vk::PhysicalDeviceMemoryProperties,
     /// True for integrated GPUs / APUs (e.g. Ryzen AI 9 365, Ryzen 7 5700G) where
     /// `DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT` enables zero-copy buffers.
     pub unified_memory: bool,
-    /// Subgroup/wavefront size reported by the driver (Wave32 on RDNA 3.5/4, Wave64 on Vega).
-    pub subgroup_size: u32,
-    pub device_name: String,
 }
 
 impl VulkanContext {
@@ -187,16 +182,12 @@ impl VulkanContext {
         Ok(Arc::new(Self {
             _entry: entry,
             instance,
-            physical_device,
             device,
             queue,
-            queue_family,
             command_pool,
             descriptor_pool,
             mem_props,
             unified_memory,
-            subgroup_size,
-            device_name,
         }))
     }
 
