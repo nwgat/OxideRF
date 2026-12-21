@@ -2624,6 +2624,7 @@ dependencies = [
 name = "oxide-rf"
 version = "0.3.3-beta"
 dependencies = [
+ "ash",
  "claxon",
  "cpal",
  "ctrlc",
