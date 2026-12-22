@@ -1,0 +1,53 @@
+#version 460
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer BurstBuf { vec4 burst[]; };
+layout(std430, binding = 1) writeonly buffer CapBuf { float cap[]; };
+
+shared float values[512];
+shared uint count;
+
+void sort_gain512() {
+    uint lid = gl_LocalInvocationID.x;
+    for (uint size = 2u; size <= 512u; size <<= 1u) {
+        for (uint stride = size >> 1u; stride > 0u; stride >>= 1u) {
+            for (uint i = lid; i < 512u; i += 256u) {
+                uint j = i ^ stride;
+                if (j > i) {
+                    float a = values[i], b = values[j];
+                    if ((a > b) == ((i & size) == 0u)) {
+                        values[i] = b;
+                        values[j] = a;
+                    }
+                }
+            }
+            barrier();
+        }
+    }
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    float pos_inf = uintBitsToFloat(0x7f800000u);
+    if (lid == 0u) count = 0u;
+    barrier();
+    for (uint i = lid; i < 512u; i += 256u) {
+        float gain = i < 285u ? burst[18u + i].z : 0.0;
+        values[i] = gain > 0.0 ? gain : pos_inf;
+        if (gain > 0.0) atomicAdd(count, 1u);
+    }
+    barrier();
+    if (count == 0u) {
+        if (lid == 0u) cap[0] = -1.0;
+        return;
+    }
+    sort_gain512();
+    float mid = values[count / 2u];
+    barrier();
+    for (uint i = lid; i < 512u; i += 256u) {
+        values[i] = i < count ? abs(values[i] - mid) : pos_inf;
+    }
+    barrier();
+    sort_gain512();
+    if (lid == 0u) cap[0] = mid + 2.0 * values[count / 2u];
+}

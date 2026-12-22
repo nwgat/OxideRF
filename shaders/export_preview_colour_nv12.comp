@@ -1,0 +1,50 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_8bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+const int EW = 1135;
+const int EH = 313;
+const int PLANE = EW * EH;
+
+layout(std430, binding = 0) readonly buffer ComponentBuf { float c[]; };
+layout(std430, binding = 1) writeonly buffer OutputBuf { uint8_t output_data[]; };
+
+uint8_t to_u8_sat_rte(float v) {
+    return uint8_t(uint(clamp(roundEven(v), 0.0, 255.0)));
+}
+
+float ecomponent(int plane, float x, float y, int start_x, int end_x) {
+    x = clamp(x, float(start_x), float(end_x - 1));
+    y = clamp(y, 22.0, 309.0);
+    int a = int(x), b = int(y);
+    int r = min(a + 1, end_x - 1), d = min(b + 1, 309);
+    float tx = x - float(a), ty = y - float(b);
+    int off = plane * PLANE;
+    return mix(mix(c[off + b * EW + a], c[off + b * EW + r], tx),
+               mix(c[off + d * EW + a], c[off + d * EW + r], tx), ty);
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x >= 720 || y >= 288) return;
+
+    float sx = 185.0 + (float(x) + 0.5) * 922.0 / 720.0 - 0.5;
+    float luma = ecomponent(0, sx, 22.0 + float(y), 185, 1107);
+    output_data[y * 720 + x] = to_u8_sat_rte(clamp(16.0 + (luma - 14745.6) * 219.0 / 44672.0, 1.0, 254.75));
+    if ((x & 1) == 0 && (y & 1) == 0) {
+        float u = 0.0, v = 0.0;
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                float px = 185.0 + (float(x + dx) + 0.5) * 922.0 / 720.0 - 0.5;
+                u += ecomponent(1, px, 22.0 + float(y + dy), 185, 1107);
+                v += ecomponent(2, px, 22.0 + float(y + dy), 185, 1107);
+            }
+        }
+        int at = 720 * 288 + (y / 2) * 720 + x;
+        output_data[at] = to_u8_sat_rte(clamp(128.0 + u * 0.25 * 112.0 / (0.886 * 0.492111041 * 44672.0), 1.0, 254.75));
+        output_data[at + 1] = to_u8_sat_rte(clamp(128.0 + v * 0.25 * 112.0 / (0.701 * 0.877283220 * 44672.0), 1.0, 254.75));
+    }
+}

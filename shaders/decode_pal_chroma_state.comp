@@ -1,0 +1,48 @@
+#version 460
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint TBC_HEIGHT = 313u;
+
+layout(std430, binding = 0) readonly buffer BurstBuf { vec4 burst[]; };
+layout(std430, binding = 1) writeonly buffer StateBuf { int state[]; };
+
+// Enough slots for up to 16 subgroups (Wave32=8, Wave64=4).
+shared float sg_track[16];
+shared float sg_rotated[16];
+shared float sg_unrotated[16];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    float track = 0.0, rotated = 0.0, unrotated = 0.0;
+    for (uint row = 18u + lid; row < TBC_HEIGHT - 10u; row += 256u) {
+        if (burst[row].z > 0.0 && burst[row - 2u].z > 0.0) {
+            track += cos(burst[row].w - burst[row - 2u].w);
+        }
+        if (burst[row].z > 0.0 && burst[row - 1u].z > 0.0) {
+            float delta = burst[row].w - burst[row - 1u].w;
+            float sign_val = (row & 1u) != 0u ? -1.0 : 1.0;
+            rotated += sign_val * cos(delta);
+            unrotated += sign_val * sin(delta);
+        }
+    }
+    float t_sum = subgroupAdd(track);
+    float r_sum = subgroupAdd(rotated);
+    float u_sum = subgroupAdd(unrotated);
+    if (subgroupElect()) {
+        sg_track[gl_SubgroupID] = t_sum;
+        sg_rotated[gl_SubgroupID] = r_sum;
+        sg_unrotated[gl_SubgroupID] = u_sum;
+    }
+    barrier();
+    if (lid == 0u) {
+        float tt = 0.0, rr = 0.0, uu = 0.0;
+        for (uint s = 0u; s < gl_NumSubgroups; ++s) {
+            tt += sg_track[s];
+            rr += sg_rotated[s];
+            uu += sg_unrotated[s];
+        }
+        state[0] = ((tt < 0.0 ? rr : uu) < 0.0) ? 1 : 0;
+    }
+}

@@ -1,0 +1,43 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint TBC_WIDTH = 1135u;
+const uint TBC_HEIGHT = 313u;
+const uint PLANE = TBC_WIDTH * TBC_HEIGHT;
+
+layout(std430, binding = 0) readonly buffer OrigBuf { uint16_t original[]; };
+layout(std430, binding = 1) readonly buffer MaskBuf { uint8_t mask[]; };
+layout(std430, binding = 2) writeonly buffer OutBuf { uint16_t out_data[]; };
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= PLANE * 2u) return;
+    uint plane = id / PLANE;
+    uint at = id % PLANE;
+    int row = int(at / TBC_WIDTH);
+    int x = int(at % TBC_WIDTH);
+    uint value = uint(original[id]);
+    if (uint(mask[at]) != 0u && row >= 22 && row < 310 && x >= 185 && x < 1107) {
+        int step_sz = plane != 0u ? 4 : 1;
+        for (int d = step_sz; d <= 16; d += step_sz) {
+            uint sum = 0u, count = 0u;
+            for (int side = -1; side <= 1; side += 2) {
+                int donor = row + side * d;
+                if (donor >= 22 && donor < 310 && uint(mask[uint(donor) * TBC_WIDTH + uint(x)]) == 0u) {
+                    sum += uint(original[plane * PLANE + uint(donor) * TBC_WIDTH + uint(x)]);
+                    ++count;
+                }
+            }
+            if (count != 0u) {
+                value = (sum + count / 2u) / count;
+                break;
+            }
+        }
+    }
+    out_data[id] = uint16_t(value);
+}

@@ -1,0 +1,63 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+const int EW = 1135;
+const int EH = 313;
+const int PLANE = EW * EH;
+
+layout(std430, binding = 0) readonly buffer InputBuf { uint16_t input_data[]; };
+layout(std430, binding = 1) readonly buffer BurstBuf { float burst[]; };
+layout(std430, binding = 2) readonly buffer CoeffBuf { float coeff[]; };
+layout(std430, binding = 3) writeonly buffer ComponentBuf { float component[]; };
+
+layout(push_constant) uniform Push {
+    int start_x;
+    int end_x;
+} pc;
+
+float esin(int x) { return ((x & 1) != 0) ? (((x & 2) != 0) ? -1.0 : 1.0) : 0.0; }
+float ecos(int x) { return ((x & 1) != 0) ? 0.0 : (((x & 2) != 0) ? -1.0 : 1.0); }
+float ec(int row, int x) {
+    if (row < 22 || row >= 310) return 0.0;
+    return float(uint(input_data[PLANE + row * EW + x])) - 32767.0;
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x) + pc.start_x;
+    int row = int(gl_GlobalInvocationID.y) + 22;
+    if (x >= pc.end_x || row >= 310) return;
+
+    float pu = 0.0, qu = 0.0, pv = 0.0, qv = 0.0;
+    for (int b = 0; b <= 7; ++b) {
+        float m0 = 0.0, m1 = 0.0, m2 = 0.0, m3 = 0.0;
+        float n0 = 0.0, n1 = 0.0, n2 = 0.0, n3 = 0.0;
+        for (int side = -1; side <= 1; side += 2) {
+            int i = x + side * b;
+            float a = ec(row, i);
+            float c = -ec(row - 2, i) - ec(row + 2, i);
+            float d = ec(row - 1, i) - ec(row + 1, i);
+            float e = -ec(row - 3, i) + ec(row + 3, i);
+            float s = esin(i), t = ecos(i);
+            m0 += a * s; m1 += c * s; m2 += d * s; m3 += e * s;
+            n0 += a * t; n1 += c * t; n2 += d * t; n3 += e * t;
+        }
+        float a = coeff[b * 4];
+        float c = coeff[b * 4 + 1];
+        float d = coeff[b * 4 + 2];
+        float e = coeff[b * 4 + 3];
+        pu += m0 * a + m1 * c + n2 * d + n3 * e;
+        qu += n0 * a + n1 * c - m2 * d - m3 * e;
+        pv += m0 * a + m1 * c - n2 * d - n3 * e;
+        qv += n0 * a + n1 * c + m2 * d + m3 * e;
+    }
+    float bp = burst[row * 3];
+    float bq = burst[row * 3 + 1];
+    float sign = burst[row * 3 + 2];
+    int at = row * EW + x;
+    component[at] = float(uint(input_data[at]));
+    component[PLANE + at] = -2.0 * (pu * bp + qu * bq);
+    component[2 * PLANE + at] = -2.0 * sign * (qv * bp - pv * bq);
+}

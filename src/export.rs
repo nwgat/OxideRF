@@ -138,7 +138,7 @@ impl Capture {
     }
 }
 
-fn coefficients() -> Vec<f32> {
+pub(crate) fn coefficients() -> Vec<f32> {
     let radius = 0.5 * 17_734_475.0 / (1_100_000.0 / 0.93);
     let mut c = Vec::with_capacity(32);
     let mut divisor = 0.0;

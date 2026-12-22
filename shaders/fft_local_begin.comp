@@ -1,0 +1,52 @@
+#version 460
+// Fuse bit reversal and the first nine radix-2 stages in 4 KiB of shared memory.
+// One workgroup owns 512 samples, with two samples per invocation.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer SrcBuf { vec2 src[]; };
+layout(std430, binding = 1) writeonly buffer DstBuf { vec2 dst[]; };
+layout(std430, binding = 2) readonly buffer TwiddleBuf { vec2 twiddle[]; };
+
+layout(push_constant) uniform Push {
+    uint bits;
+    uint n;
+    int inverse;
+} pc;
+
+shared vec2 tile[512];
+
+uint reverse_bits(uint x, uint bits) {
+    uint r = 0u;
+    for (uint b = 0u; b < bits; ++b) {
+        r = (r << 1u) | (x & 1u);
+        x >>= 1u;
+    }
+    return r;
+}
+
+void main() {
+    uint batch = gl_GlobalInvocationID.y * pc.n;
+    uint lid = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * 512u;
+
+    tile[lid] = src[batch + reverse_bits(base + lid, pc.bits)];
+    tile[lid + 256u] = src[batch + reverse_bits(base + lid + 256u, pc.bits)];
+    barrier();
+
+    for (uint width = 2u; width <= 512u; width <<= 1u) {
+        uint h = width >> 1u;
+        uint j = lid % h;
+        uint a = (lid / h) * width + j;
+        vec2 w = twiddle[j * (pc.n / width)];
+        if (pc.inverse != 0) w.y = -w.y;
+        vec2 u = tile[a];
+        vec2 v = tile[a + h];
+        vec2 t = vec2(w.x * v.x - w.y * v.y, w.x * v.y + w.y * v.x);
+        tile[a] = u + t;
+        tile[a + h] = u - t;
+        barrier();
+    }
+
+    dst[batch + base + lid] = tile[lid];
+    dst[batch + base + lid + 256u] = tile[lid + 256u];
+}

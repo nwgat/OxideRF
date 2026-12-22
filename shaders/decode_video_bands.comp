@@ -1,0 +1,24 @@
+#version 460
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint RF_N = 32768u;
+
+layout(std430, binding = 0) readonly buffer FreqBuf { vec2 frequency[]; };
+layout(std430, binding = 1) readonly buffer VideoGainBuf { vec2 video_gain[]; };
+layout(std430, binding = 2) readonly buffer SyncGainBuf { float sync_gain[]; };
+layout(std430, binding = 3) writeonly buffer LumaBuf { vec2 luma[]; };
+layout(std430, binding = 4) writeonly buffer SyncBuf { vec2 sync_out[]; };
+
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint b = gl_GlobalInvocationID.y;
+    if (i >= RF_N) return;
+    uint p = b * RF_N + i;
+    vec2 v = cmul(frequency[p], video_gain[i]);
+    luma[p] = v;
+    sync_out[p] = v * sync_gain[i];
+}

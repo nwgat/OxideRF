@@ -1,0 +1,103 @@
+#version 460
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer RingBuf { vec4 ring[]; };
+layout(std430, binding = 1) readonly buffer OriginsBuf { uint origins[]; };
+layout(std430, binding = 2) readonly buffer FirstBuf { vec4 first[]; };
+layout(std430, binding = 3) writeonly buffer ResultBuf { vec4 result[]; };
+layout(std430, binding = 4) readonly buffer ThresholdBuf { float threshold[]; };
+
+layout(push_constant) uniform Push {
+    uint mask;
+    uint rows;
+    float samples_per_us;
+} pc;
+
+vec4 sample_ring(uint origin, float offset) {
+    int i = int(floor(offset));
+    float t = offset - floor(offset);
+    vec4 a = ring[(origin + uint(i)) & pc.mask];
+    vec4 b = ring[(origin + uint(i + 1)) & pc.mask];
+    return a + (b - a) * t;
+}
+
+float median8(inout float v[8]) {
+    for (uint i = 1u; i < 8u; ++i) {
+        float x = v[i];
+        uint j = i;
+        while (j > 0u && v[j - 1u] > x) {
+            v[j] = v[j - 1u];
+            --j;
+        }
+        v[j] = x;
+    }
+    return v[4];
+}
+
+vec4 refine_row(uint origin, float edge, float samples_per_us, float level) {
+    float tips[8];
+    float porches[8];
+    float tip = 0.0, porch = 0.0, best = edge, valid = 0.0;
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        valid = 0.0;
+        for (uint i = 0u; i < 8u; ++i) {
+            tips[i] = sample_ring(origin, edge + (0.8 + float(i) * 0.18) * samples_per_us).y;
+            porches[i] = sample_ring(origin, edge + (6.8 + float(i) * 0.2) * samples_per_us).y;
+        }
+        tip = median8(tips);
+        porch = median8(porches);
+        best = edge;
+        if (porch - tip >= 100000.0 && porch - tip < 600000.0) {
+            float dist = uintBitsToFloat(0x7f800000u);
+            int start = int(floor(edge - 3.0 * samples_per_us));
+            int end = int(edge + samples_per_us);
+            for (int i = start; i < end; ++i) {
+                float a = ring[(origin + uint(i - 1)) & pc.mask].y;
+                float b = ring[(origin + uint(i)) & pc.mask].y;
+                if (a > level && b <= level) {
+                    float pos = float(i - 1) + (a - level) / (a - b);
+                    if (abs(pos - edge) < dist) {
+                        best = pos;
+                        dist = abs(pos - edge);
+                    }
+                }
+            }
+            start = int(edge + 3.0 * samples_per_us);
+            end = int(edge + 6.5 * samples_per_us);
+            for (int i = start; i < end; ++i) {
+                float a = ring[(origin + uint(i - 1)) & pc.mask].y;
+                float b = ring[(origin + uint(i)) & pc.mask].y;
+                if (a < level && b >= level) {
+                    float right = float(i - 1) + (level - a) / (b - a);
+                    float from_right = right - (4.7 - 2.25 / 40.0 + 3.0 / 17.734475) * samples_per_us;
+                    if (!isinf(dist) && abs((right - best) / samples_per_us - 4.7) < 0.7) {
+                        best = from_right;
+                        valid = 1.0;
+                    }
+                    break;
+                }
+            }
+        }
+        if (valid == 0.0) break;
+        edge = best;
+    }
+    for (uint i = 0u; i < 8u; ++i) {
+        tips[i] = sample_ring(origin, best + (0.8 + float(i) * 0.18) * samples_per_us).y;
+        porches[i] = sample_ring(origin, best + (6.8 + float(i) * 0.2) * samples_per_us).y;
+    }
+    return vec4(best, median8(tips), median8(porches), valid);
+}
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= pc.rows) return;
+    vec4 prev = first[row];
+    float whole = floor(prev.x);
+    float edge = prev.x - whole;
+    if (prev.w == 0.0) {
+        result[row] = vec4(edge, 0.0, 0.0, 0.0);
+        return;
+    }
+    float level = (threshold[0] + threshold[1]) * 0.5;
+    result[row] = refine_row(origins[row] + uint(int(whole)), edge, pc.samples_per_us, level);
+}

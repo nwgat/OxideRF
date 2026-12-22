@@ -1,0 +1,45 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const int EW = 1135;
+const int EH = 313;
+const int PLANE = EW * EH;
+
+layout(std430, binding = 0) readonly buffer InputBuf { uint16_t input_data[]; };
+layout(std430, binding = 1) writeonly buffer BurstBuf { float burst[]; };
+
+layout(push_constant) uniform Push {
+    int begin_x;
+    int end_x;
+} pc;
+
+float esin(int x) { return ((x & 1) != 0) ? (((x & 2) != 0) ? -1.0 : 1.0) : 0.0; }
+float ecos(int x) { return ((x & 1) != 0) ? 0.0 : (((x & 2) != 0) ? -1.0 : 1.0); }
+float ec(int row, int x) {
+    if (row < 0 || row >= EH) return 0.0;
+    return float(uint(input_data[PLANE + row * EW + x])) - 32767.0;
+}
+
+void main() {
+    int row = int(gl_GlobalInvocationID.x);
+    if (row >= EH) return;
+    float p = 0.0, q = 0.0, po = 0.0, qo = 0.0;
+    for (int x = pc.begin_x; x < pc.end_x; ++x) {
+        float a = (ec(row, x) - (ec(row - 2, x) + ec(row + 2, x)) * 0.5) * 0.5;
+        float b = (ec(row + 1, x) - ec(row - 1, x)) * 0.5;
+        p += a * esin(x); q += a * ecos(x);
+        po += b * esin(x); qo += b * ecos(x);
+    }
+    float denom = float(pc.end_x - pc.begin_x);
+    p /= denom; q /= denom; po /= denom; qo /= denom;
+    float sign = ((p - po) * (p - po) + (q - qo) * (q - qo) < 2.0 * (p * p + q * q)) ? 1.0 : -1.0;
+    float bp = (p - qo) * 0.5;
+    float bq = (q + po) * 0.5;
+    float norm = max(length(vec2(bp, bq)), 130000.0 / 128.0);
+    burst[row * 3] = bp / norm;
+    burst[row * 3 + 1] = bq / norm;
+    burst[row * 3 + 2] = sign;
+}

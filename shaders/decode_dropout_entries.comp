@@ -1,0 +1,36 @@
+#version 460
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer StateBuf { uint state[]; };
+layout(std430, binding = 1) writeonly buffer EntryBuf { uint entry[]; };
+
+layout(push_constant) uniform Push {
+    uint chunks;
+} pc;
+
+shared uint scan[256];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint size = 256u;
+    uint per = (pc.chunks + size - 1u) / size;
+    uint first = lid * per;
+    uint end = min(first + per, pc.chunks);
+    uint last = 0u;
+    for (uint c = first; c < end; ++c) {
+        if (state[c] != 0u) last = state[c];
+    }
+    scan[lid] = last;
+    barrier();
+    for (uint offset = 1u; offset < size; offset <<= 1u) {
+        uint v = lid >= offset ? scan[lid - offset] : 0u;
+        barrier();
+        if (scan[lid] == 0u) scan[lid] = v;
+        barrier();
+    }
+    uint inside = (lid > 0u && scan[lid - 1u] == 1u) ? 1u : 0u;
+    for (uint c = first; c < end; ++c) {
+        entry[c] = inside;
+        if (state[c] != 0u) inside = (state[c] == 1u) ? 1u : 0u;
+    }
+}

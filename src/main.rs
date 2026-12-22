@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use eframe::egui;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -38,8 +40,9 @@ struct App {
     active_timeout: Option<Duration>,
     timed_out: bool,
     sample_format: String,
-    gpu: bool,
+    backend: String,
     devices: Vec<String>,
+    vulkan_devices: Vec<String>,
     device: usize,
     child: Option<Child>,
     rx: Option<mpsc::Receiver<String>>,
@@ -134,8 +137,18 @@ impl Default for App {
             active_timeout: None,
             timed_out: false,
             sample_format: "auto".into(),
-            gpu: true,
+            backend: "opencl".into(),
             devices: hardware(vhs_opencl::devices),
+            vulkan_devices: hardware(|| {
+                #[cfg(feature = "vulkan")]
+                {
+                    vhs_opencl::gpu_vulkan::devices()
+                }
+                #[cfg(not(feature = "vulkan"))]
+                {
+                    Vec::new()
+                }
+            }),
             device: 0,
             child: None,
             rx: None,
@@ -354,8 +367,20 @@ impl App {
                 "For .raw, select the sample format (cxadc: u8 or u16, depending on capture settings).".into(),
             );
         }
-        if self.gpu && self.devices.is_empty() {
-            return Err("No OpenCL GPU available. Check the driver or select CPU.".into());
+        match self.backend.as_str() {
+            "opencl" if self.devices.is_empty() => {
+                return Err("No OpenCL GPU available. Check the driver or select CPU.".into());
+            }
+            "vulkan" if !cfg!(feature = "vulkan") => {
+                return Err(
+                    "Vulkan backend is not compiled in; rebuild with `cargo build --release --features vulkan`."
+                        .into(),
+                );
+            }
+            "vulkan" if self.vulkan_devices.is_empty() => {
+                return Err("No Vulkan GPU available. Check the driver or select CPU.".into());
+            }
+            _ => {}
         }
         let active_timeout = parse_timeout(&self.timeout)?;
         let input = input.clone();
@@ -364,7 +389,7 @@ impl App {
         cmd.args([
             "--decode-native",
             "--backend",
-            if self.gpu { "opencl" } else { "cpu" },
+            &self.backend,
             "--input",
             &input,
             "--input-mode",
@@ -499,7 +524,11 @@ impl App {
             "--output",
             output,
             "--backend",
-            if self.gpu { "opencl" } else { "cpu" },
+            if self.backend == "opencl" {
+                "opencl"
+            } else {
+                "cpu"
+            },
             "--device",
             &self.device.to_string(),
             "--encoder",
@@ -745,8 +774,13 @@ impl App {
             "start": self.start,
             "timeout": self.timeout,
             "sample_format": self.sample_format,
-            "gpu": self.gpu,
-            "gpu_device": self.devices.get(self.device),
+            "backend": self.backend,
+            "gpu": self.backend != "cpu",
+            "gpu_device": if self.backend == "vulkan" {
+                self.vulkan_devices.get(self.device)
+            } else {
+                self.devices.get(self.device)
+            },
             "preview_only": self.preview_only,
             "direct_mkv": self.direct_mkv,
             "export_after_decode": self.export_after_decode,
@@ -810,11 +844,22 @@ impl App {
             &["auto", "u8", "u16", "s16", "s8", "f32"],
             &mut self.sample_format,
         );
-        read.flag("gpu", &mut self.gpu);
+        if saved.contains_key("backend") {
+            read.choice("backend", &["opencl", "vulkan", "cpu"], &mut self.backend);
+        } else {
+            let mut gpu = self.backend != "cpu";
+            read.flag("gpu", &mut gpu);
+            self.backend = if gpu { "opencl" } else { "cpu" }.into();
+        }
+        let active = if self.backend == "vulkan" {
+            &self.vulkan_devices
+        } else {
+            &self.devices
+        };
         if let Some(index) = saved
             .get("gpu_device")
             .and_then(|v| v.as_str())
-            .and_then(|name| self.devices.iter().position(|d| d == name))
+            .and_then(|name| active.iter().position(|d| d == name))
         {
             self.device = index;
         }
@@ -1530,13 +1575,18 @@ impl App {
                         self.show_about = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let device = if self.gpu {
-                            self.devices
+                        let device = match self.backend.as_str() {
+                            "opencl" => self
+                                .devices
                                 .get(self.device)
                                 .map(String::as_str)
-                                .unwrap_or("No OpenCL GPU")
-                        } else {
-                            "CPU processing"
+                                .unwrap_or("No OpenCL GPU"),
+                            "vulkan" => self
+                                .vulkan_devices
+                                .get(self.device)
+                                .map(String::as_str)
+                                .unwrap_or("No Vulkan GPU"),
+                            _ => "CPU processing",
                         };
                         ui.label(egui::RichText::new(device).color(theme::MUTED));
                     });
@@ -1943,19 +1993,53 @@ impl App {
         });
     }
     fn processing_settings(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.gpu, "OpenCL GPU acceleration");
-        ui.add_enabled_ui(self.gpu, |ui| {
+        let previous = self.backend.clone();
+        theme::row(ui, "Acceleration", |ui| {
+            let label = match self.backend.as_str() {
+                "opencl" => "OpenCL",
+                "vulkan" => "Vulkan",
+                _ => "CPU",
+            };
+            egui::ComboBox::from_id_salt("gpu-backend")
+                .width(ui.available_width() - 2.0)
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.backend, "opencl".into(), "OpenCL");
+                    let vulkan = ui.add_enabled(
+                        cfg!(feature = "vulkan"),
+                        egui::SelectableLabel::new(self.backend == "vulkan", "Vulkan"),
+                    );
+                    if vulkan.clicked() {
+                        self.backend = "vulkan".into();
+                    }
+                    ui.selectable_value(&mut self.backend, "cpu".into(), "CPU");
+                });
+        });
+        if self.backend != previous {
+            self.device = 0;
+        }
+        let active_devices = if self.backend == "vulkan" {
+            &self.vulkan_devices
+        } else {
+            &self.devices
+        };
+        let empty_label = if self.backend == "vulkan" {
+            "No Vulkan GPU devices"
+        } else {
+            "No OpenCL GPU devices"
+        };
+        ui.add_enabled_ui(self.backend != "cpu", |ui| {
             theme::row(ui, "GPU", |ui| {
                 egui::ComboBox::from_id_salt("gpu-device")
                     .width(ui.available_width() - 2.0)
                     .selected_text(
-                        self.devices
+                        active_devices
                             .get(self.device)
                             .map(String::as_str)
-                            .unwrap_or("No OpenCL GPU devices"),
+                            .unwrap_or(empty_label),
                     )
                     .show_ui(ui, |ui| {
-                        for (i, name) in self.devices.iter().enumerate() {
+                        for (i, name) in active_devices.iter().enumerate() {
                             ui.selectable_value(&mut self.device, i, name);
                         }
                     });
@@ -2721,6 +2805,8 @@ fn main() -> eframe::Result {
     if args.first().is_some_and(|s| s == "--diagnose") {
         println!("Oxide RF · Native Rust · no Python");
         println!("OpenCL GPU devices: {:?}", vhs_opencl::devices());
+        #[cfg(feature = "vulkan")]
+        println!("Vulkan GPU devices: {:?}", vhs_opencl::gpu_vulkan::devices());
         for device in vhs_opencl::cxadc::devices() {
             println!("cxadc {}: {}", device.path.display(), device.summary());
         }
@@ -2970,7 +3056,7 @@ mod tests {
         assert_eq!(checked.dropout_threshold, None);
         assert_eq!(checked.frames, 0);
         assert_eq!(checked.timeout, "");
-        assert!(checked.gpu);
+        assert_eq!(checked.backend, "opencl");
         assert!(checked.network && !checked.live && !checked.server);
     }
 

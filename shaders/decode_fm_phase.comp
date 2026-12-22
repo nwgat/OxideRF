@@ -1,0 +1,24 @@
+#version 460
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+const uint RF_N = 32768u;
+const float TAU_F = 6.2831853071795864769;
+
+layout(std430, binding = 0) readonly buffer AnalyticBuf { vec2 analytic[]; };
+layout(std430, binding = 1) writeonly buffer FreqBuf { vec2 frequency[]; };
+
+layout(push_constant) uniform Push {
+    float phase_to_hz;
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint b = gl_GlobalInvocationID.y;
+    if (i >= RF_N) return;
+    uint j = max(i, 1u);
+    vec2 a = analytic[b * RF_N + j - 1u];
+    vec2 v = analytic[b * RF_N + j];
+    float phase = atan(v.y * a.x - v.x * a.y, v.x * a.x + v.y * a.y);
+    if (phase < 0.0) phase += TAU_F;
+    frequency[b * RF_N + i] = vec2(phase * pc.phase_to_hz, 0.0);
+}
