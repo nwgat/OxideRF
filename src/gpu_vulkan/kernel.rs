@@ -24,14 +24,11 @@ impl ComputeKernel {
         push_size: u32,
     ) -> Result<Self, String> {
         // Ensure SPIR-V word alignment even if include_bytes! lands on an odd address.
-        let chunks = spv_bytes.chunks_exact(4);
-        if !chunks.remainder().is_empty() {
+        let (chunks, remainder) = spv_bytes.as_chunks::<4>();
+        if !remainder.is_empty() {
             return Err("Invalid SPIR-V byte length".into());
         }
-        let mut words = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
-            words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-        }
+        let words: Vec<u32> = chunks.iter().map(|&c| u32::from_le_bytes(c)).collect();
 
         let module_info = vk::ShaderModuleCreateInfo::default().code(&words);
         let module = unsafe { ctx.device.create_shader_module(&module_info, None) }
@@ -78,7 +75,7 @@ impl ComputeKernel {
             },
         )?;
 
-        let entry = std::ffi::CStr::from_bytes_with_nul(b"main\0").unwrap();
+        let entry = c"main";
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
             .module(module)

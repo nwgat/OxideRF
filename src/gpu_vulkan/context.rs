@@ -1,6 +1,5 @@
 //! Vulkan instance, device selection, and APU/dGPU capability probing.
 use ash::{vk, Device, Entry, Instance};
-use std::ffi::CStr;
 use std::sync::Arc;
 
 /// Enumerate Vulkan GPU device names matching `VHS_GPU_DEVICE` indexing.
@@ -53,7 +52,7 @@ impl VulkanContext {
 
         let entry = unsafe { Entry::load() }
             .map_err(|e| format!("Failed to load Vulkan loader: {e}"))?;
-        let app_name = CStr::from_bytes_with_nul(b"OxideRF\0").unwrap();
+        let app_name = c"OxideRF";
         let app_info = vk::ApplicationInfo::default()
             .application_name(app_name)
             .application_version(vk::make_api_version(0, 0, 3, 3))

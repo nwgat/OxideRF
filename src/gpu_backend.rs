@@ -11,31 +11,31 @@ pub(crate) enum FieldUpload {
 }
 
 pub(crate) enum GpuPipeline {
-    OpenCl(crate::gpu::Pipeline),
+    OpenCl(Box<crate::gpu::Pipeline>),
     #[cfg(feature = "vulkan")]
-    Vulkan(crate::gpu_vulkan::Pipeline),
+    Vulkan(Box<crate::gpu_vulkan::Pipeline>),
 }
 
 impl GpuPipeline {
     pub(crate) fn new_opencl(fs: f64, monitor: bool, colour: bool) -> Result<Self, String> {
-        Ok(Self::OpenCl(if monitor && !colour {
+        Ok(Self::OpenCl(Box::new(if monitor && !colour {
             crate::gpu::Pipeline::new_monitor(fs)?
         } else if monitor {
             crate::gpu::Pipeline::new_colour_monitor(fs)?
         } else {
             crate::gpu::Pipeline::new(fs)?
-        }))
+        })))
     }
 
     #[cfg(feature = "vulkan")]
     pub(crate) fn new_vulkan(fs: f64, monitor: bool, colour: bool) -> Result<Self, String> {
-        Ok(Self::Vulkan(if monitor && !colour {
+        Ok(Self::Vulkan(Box::new(if monitor && !colour {
             crate::gpu_vulkan::Pipeline::new_monitor(fs)?
         } else if monitor {
             crate::gpu_vulkan::Pipeline::new_colour_monitor(fs)?
         } else {
             crate::gpu_vulkan::Pipeline::new(fs)?
-        }))
+        })))
     }
 
     pub(crate) fn capacity(&self) -> usize {
