@@ -28,6 +28,21 @@ pub(crate) fn cancelled() -> bool {
     crate::native::stop_requested()
 }
 
+/// Creates a `Command` that does not open a console window on Windows.
+#[cfg(windows)]
+fn ffmpeg_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn ffmpeg_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    Command::new(program)
+}
+
 struct Capture {
     luma: Option<BufReader<File>>,
     chroma: Option<BufReader<File>>,
@@ -751,7 +766,7 @@ impl Encoder {
         }
     }
     fn probe(&self, ffmpeg: &Path) -> Result<(), String> {
-        let mut cmd = Command::new(ffmpeg);
+        let mut cmd = ffmpeg_command(ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         self.raw_input(&mut cmd);
         cmd.args(["-frames:v", "2"]);
@@ -878,7 +893,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if cancelled() {
         return Ok(());
     }
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = ffmpeg_command(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "warning", "-nostdin", "-n"]);
     encoder.raw_input(&mut cmd);
     let audio = crate::audio::export_track(
@@ -1177,7 +1192,7 @@ fn run_archive(args: &[String]) -> Result<(), String> {
         true,
     )?;
     let ffmpeg = std::env::var_os("VHS_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = ffmpeg_command(ffmpeg);
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -1436,7 +1451,7 @@ impl DirectMkv {
         });
         let ffmpeg =
             PathBuf::from(std::env::var_os("VHS_FFMPEG").unwrap_or_else(|| "ffmpeg".into()));
-        let mut cmd = Command::new(&ffmpeg);
+        let mut cmd = ffmpeg_command(&ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "warning", "-nostdin", "-n"]);
         let name;
         if let Some(frame) = &archive {
@@ -1661,7 +1676,7 @@ impl DirectMkv {
                 .with_extension(format!("audio-mux-{}-{stamp}.mkv", std::process::id()));
             println!("DIRECT_MKV_AUDIO_MUX video_copy=true");
             let ffmpeg = std::env::var_os("VHS_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-            let mut cmd = Command::new(ffmpeg);
+            let mut cmd = ffmpeg_command(ffmpeg);
             cmd.args([
                 "-hide_banner",
                 "-loglevel",
